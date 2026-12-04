@@ -1,0 +1,104 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: o2c-postgres
+    environment:
+      POSTGRES_USER: o2c_user
+      POSTGRES_PASSWORD: o2c_password
+      POSTGRES_DB: o2c_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U o2c_user -d o2c_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: o2c-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: o2c_user
+      RABBITMQ_DEFAULT_PASS: o2c_password
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: .
+    container_name: o2c-api
+    environment:
+      DATABASE_URL: postgresql://o2c_user:o2c_password@postgres:5432/o2c_db
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  outbox-relay:
+    build: .
+    container_name: o2c-outbox-relay
+    command: ["python", "-m", "app.outbox_relay"]
+    environment:
+      DATABASE_URL: postgresql://o2c_user:o2c_password@postgres:5432/o2c_db
+      RABBITMQ_URL: amqp://o2c_user:o2c_password@rabbitmq:5672/%2F
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  wms-worker:
+    build: .
+    container_name: o2c-wms-worker
+    command: ["python", "-m", "app.wms_simulator"]
+    environment:
+      DATABASE_URL: postgresql://o2c_user:o2c_password@postgres:5432/o2c_db
+      RABBITMQ_URL: amqp://o2c_user:o2c_password@rabbitmq:5672/%2F
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  carrier-worker:
+    build: .
+    container_name: o2c-carrier-worker
+    command: ["python", "-m", "app.carrier_simulator"]
+    environment:
+      DATABASE_URL: postgresql://o2c_user:o2c_password@postgres:5432/o2c_db
+      RABBITMQ_URL: amqp://o2c_user:o2c_password@rabbitmq:5672/%2F
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  reconciliation-worker:
+    build: .
+    container_name: o2c-reconciliation-worker
+    command: ["python", "-m", "app.reconciliation_worker"]
+    environment:
+      DATABASE_URL: postgresql://o2c_user:o2c_password@postgres:5432/o2c_db
+      RABBITMQ_URL: amqp://o2c_user:o2c_password@rabbitmq:5672/%2F
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
